@@ -1,1 +1,85 @@
+name: Gerar APK
 
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o projeto
+        uses: actions/checkout@v4
+
+      - name: Instalar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Instalar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Instalar Capacitor e o plugin da notificação
+        run: |
+          if [ ! -f package.json ]; then
+            npm init -y
+            npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          fi
+          npm install @jofr/capacitor-media-session@4 @capacitor/local-notifications@6
+
+      - name: Preparar a pasta www com o app
+        run: |
+          mkdir -p www
+          if [ -f index.html ]; then cp index.html www/index.html; fi
+          if [ -f manifest.webmanifest ]; then cp manifest.webmanifest www/; fi
+          if [ -f sw.js ]; then cp sw.js www/; fi
+          if [ -d icons ]; then cp -r icons www/; fi
+          if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
+            cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.meuplayer.app",
+            "appName": "Meu Player",
+            "webDir": "www"
+          }
+          JSON
+          fi
+
+      - name: Criar a parte Android (se ainda não existir)
+        run: |
+          if [ ! -d android ]; then npx cap add android; fi
+
+      - name: Colocar o ícone do app (pasta android-icons)
+        run: |
+          if [ -d android-icons ]; then
+            RES=android/app/src/main/res
+            find "$RES" -path '*mipmap*' -name 'ic_launcher*' -delete
+            cp -r android-icons/. "$RES"/
+          fi
+
+      - name: Permissões da notificação do player
+        run: |
+          MAN=android/app/src/main/AndroidManifest.xml
+          for P in POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_MEDIA_PLAYBACK WAKE_LOCK; do
+            if ! grep -q "android.permission.$P" "$MAN"; then
+              sed -i "s#<application#<uses-permission android:name=\"android.permission.$P\" />\n    <application#" "$MAN"
+            fi
+          done
+
+      - name: Sincronizar com o Android
+        run: npx cap sync android
+
+      - name: Gerar o APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Guardar o APK para baixar
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
